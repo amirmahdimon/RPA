@@ -1,110 +1,76 @@
-# 🔁 Technical Documentation: Reverse Pipe Architecture
+🔁 Reverse SSH & SOCKS5 Tunneling: macOS (VPN) to Ubuntu
+Project Name: The Reverse Pipe Saga
 
-**Project:** Routing VPN-Protected Internet from macOS to Ubuntu (Iran) & Windows Clients.
+Infrastructure: macOS (Local/VPN) ➔ Ubuntu (Bridge/Iran) ➔ Windows (Client)
 
-## 🏗️ 1. The Core Infrastructure (The Pipe)
+📌 Phase 1: Network Routing (The Split)
+Since OpenConnect hijacks all traffic, we must manually route the Server IP through the local Wi-Fi Gateway so the Mac can still "see" the Iran server.
 
-The most critical part of this setup is the **Reverse SSH Tunnel**. This command, executed on your **MacBook**, opens a gateway on the Iran server and pipes it back to your local machine.
+Identify Local Gateway (on Mac):
 
-### The Master Command (Run on macOS):
+Bash
 
-```bash
-ssh -N -R 1080:localhost:1080 root@185.129.119.213 -v
+netstat -rn | grep default
+# Look for the IP under "Gateway" (e.g., 192.168.1.1)
+Create Static Route:
 
-```
+Bash
 
-**Breakdown of the Pipe:**
+sudo route -n add 185.129.119.213 <LOCAL_GATEWAY>
+📌 Phase 2: The SOCKS5 "Pool" (macOS)
+Create a proxy server on the Mac that captures the VPN's internet.
 
-* **`-N`**: Do not execute a remote command (Keep the tunnel open only).
-* **`-R 1080:localhost:1080`**: **The Reverse Pipe.** It tells the Iran Server: "Listen on your port `1080`, and send every bit of data received there back to my Mac's port `1080`."
-* **`-v`**: Verbose mode. This is essential for debugging the "flow" of data.
-* **`root@185.129.119.213`**: The destination bridge (Iran Server).
+Run Gost (Proxy Server):
 
----
+Bash
 
-## 🌊 2. The Source: SOCKS5 Stream (macOS)
-
-Before the pipe can carry any "water" (data), you must start the proxy service on your Mac. This service grabs the internet from your **OpenConnect VPN**.
-
-### Start the Proxy (Run on macOS):
-
-```bash
-brew install gost  # If not installed
+# In one terminal tab:
 gost -L socks5://:1080
+Verify on Mac:
 
-```
+Bash
 
-*Now, port `1080` on your Mac is an exit point for your VPN.*
+curl -x socks5h://127.0.0.1:1080 https://ifconfig.me
+# Result: Should show your VPN IP (188.92.255.221)
+📌 Phase 3: The "Pipe" (Reverse Tunnel)
+Connect the Ubuntu server's port to the Mac's proxy port.
 
----
+Execute Reverse Tunnel (from Mac):
 
-## 🚰 3. Client Access (The Consumers)
+Bash
 
-Once the pipe is active, different clients can tap into this stream.
+ssh -4 -N -v -o ServerAliveInterval=30 \
+  -R 1080:127.0.0.1:1080 \
+  root@185.129.119.213
+📌 Phase 4: Final Distribution (Windows Client)
+Bring the proxy from the Iran server down to your Windows machine securely.
 
-### A. Local Access on Iran Server
+Local Forwarding (from Windows CMD/PowerShell):
 
-To use the Mac's internet directly inside the Ubuntu server:
+PowerShell
 
-```bash
-# Test command on the Iran Server
-curl --socks5-hostname 127.0.0.1:1080 https://ifconfig.me
-
-```
-
-### B. Windows Client Access (Secondary Tunnel)
-
-To bring the proxy from the Iran server to your Windows PC securely:
-
-```powershell
-# Run in Windows CMD/PowerShell
 ssh -L 1080:127.0.0.1:1080 root@185.129.119.213
+Configuration: Set Windows/Telegram/Browser proxy to: SOCKS5 | 127.0.0.1 | 1080
 
-```
+🔒 Security & Identification
+Hide Proxy: Ensure GatewayPorts no is set in /etc/ssh/sshd_config on the Ubuntu server.
 
-*Set your Windows App/System proxy to:* `SOCKS5 | 127.0.0.1 | 1080`
+Encrypted Path: All traffic between Windows and Iran, and Iran and Mac, is encrypted inside SSH.
 
----
+🇮🇷 خلاصه سناریوی لوله‌کشی (Persian Summary)
+در این سناریو، ما با استفاده از قابلیت Reverse SSH، اینترنت آزاد مک‌بوک (که به وی‌پی‌ان وصل است) را به سرور ایران ارسال کردیم. سپس با ایجاد یک Local Tunnel در ویندوز، آن پورت را به سیستم خودمان آوردیم. این یعنی ویندوز بدون اتصال مستقیم به فیلترشکن، از طریق سرور ایران به مک‌بوک متصل شده و از اینترنت آزاد آن استفاده می‌کند.
 
-## ⚙️ 4. Server-Side Prerequisites (Ubuntu)
+🏷️ Metadata & Hashtags
+#Server_IP: 185.129.119.213 ➔ این آی‌پی سرور ایران (اوبونتو) شماست. > چطوری به‌دست میاد؟ از پنل دیتاسنتر یا با زدن دستور curl ifconfig.me در ترمینال خود سرور.
 
-For the pipe to bind correctly, ensure the SSH daemon on the Iran server allows forwarding:
+#VPN_IP: 188.92.255.221 ➔ این آی‌پی خروجی مک‌بوک شما بعد از وصل شدن به OpenConnect است.
 
-1. Edit config: `sudo nano /etc/ssh/sshd_config`
-2. Set: `AllowTcpForwarding yes`
-3. Set: `GatewayPorts no` (Keep it `no` for security; clients should connect via the Windows-to-Iran tunnel).
-4. Restart: `sudo systemctl restart ssh`
+چطوری به‌دست میاد؟ با زدن دستور curl -x socks5h://127.0.0.1:1080 ifconfig.me بعد از ران کردن Gost.
 
----
+#Local_Gateway ➔ این آی‌پی مودم یا روتر شماست (مثلاً 192.168.1.1).
 
-## 🇮🇷 خلاصه سناریوی لوله‌کشی (Persian Summary)
+چطوری به‌دست میاد؟ با دستور netstat -rn | grep default در مک قبل از اینکه تونل بزنید.
 
-در این معماری، **مک‌بوک** شما به عنوان منبع اینترنت آزاد (از طریق VPN) عمل می‌کند.
-۱. ابتدا با `Gost` یک استخر SOCKS5 روی مک می‌سازیم.
-۲. با دستور اصلی **`ssh -N -R 1080:localhost:1080`** یک لوله از مک به سرور ایران می‌کشیم. این دستور پورت ۱۰۸۰ سرور ایران را مستقیماً به استخر مک وصل می‌کند.
-۳. در نهایت، هر کلاینتی (ویندوز یا خودِ سرور) با وصل شدن به پورت ۱۰۸۰ سرور ایران، در حقیقت از اینترنت VPN مک‌بوک استفاده می‌کند.
+#Gost_SOCKS5 ➔ ابزاری که روی مک نقش تبدیل‌کننده اینترنت به پروکسی را دارد.
 
----
-
-## 🏷️ Metadata & Hashtags
-
-* `#Main_Pipe`: `ssh -N -R 1080:localhost:1080 root@185.129.119.213 -v`
-* *How it's obtained:* This is the manual manual binding of the remote port to the local proxy.
-
-
-* `#Remote_Bridge_IP`: `185.129.119.213`
-* *Identity:* Your Ubuntu Server in Iran. Obtained via your VPS panel.
-
-
-* `#SOCKS5_Engine`: `Gost`
-* *Identity:* The tool that converts your Mac's VPN traffic into a pipeable format.
-
-
-* `#Tunnel_Type`: **Reverse SSH Tunnel**
-* *Context:* Used when the "Server" (Mac) is behind a NAT/VPN and cannot be reached directly by the "Client" (Iran Server).
-
-
-
----
-
-**Would you like me to create a "Keep-Alive" script for your Mac that automatically restarts this pipe if the connection drops?**
+آیا می‌خوای یک فایل .sh برات درست کنم که تمام این مراحل رو به صورت خودکار روی مک اجرا کنه؟
